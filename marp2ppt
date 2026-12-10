@@ -1,0 +1,1920 @@
+#!/Users/harrelfe/.local/share/marp2ppt/venv/bin/python
+# -*- coding: utf-8 -*-
+# The line above points at a private Python virtual environment that holds the
+# packages this program needs.  Before first use, install (details: the
+# INSTALLATION section below, or run  marp2ppt --doc):
+#   1. Python 3:           brew install python
+#   2. Python packages:    python3 -m venv ~/.local/share/marp2ppt/venv
+#                          ~/.local/share/marp2ppt/venv/bin/pip install python-pptx lxml Pillow
+#   3. pandoc (equations): brew install pandoc
+#   then  chmod +x  this file and put it on the PATH (e.g. in ~/bin).
+r"""
+marp2ppt -- convert a Marp Markdown slide deck to a PowerPoint (.pptx) file,
+            optionally using an existing PowerPoint file as the template
+
+==============================================================================
+WHAT IT DOES
+==============================================================================
+marp2ppt reads a Marp slide deck (Markdown with slides separated by '---'),
+and builds a PowerPoint presentation.  With --template it takes on the look
+of a template deck (conference template, institutional template, ...);
+without --template it makes a plain white 16:9 deck (Calibri, navy titles and
+bullets) -- no template file is looked for.  The output is ordinary
+editable PowerPoint: real text boxes with real bullets, pictures, tables and
+hyperlinks, not images of slides, so it can be touched up in PowerPoint.
+
+  * The first Markdown slide becomes the title slide.
+  * Every other Markdown slide becomes a copy of the template's content slide
+    (keeping its background, logo, etc.) -- or, for layout templates such as
+    .potx files, a slide made from one of its layouts (see TEMPLATES); the
+    slide's first heading goes into the template's title text box and the rest
+    of the slide is laid out below.
+  * Other slides of the template (e.g. a "Disclosures" slide) are kept, right
+    after the title slide, so they can be filled in by hand (or dropped with
+    --drop-extra).
+  * For each slide the body font size is chosen automatically: the largest size
+    from --max-size down to --min-size at which the text is estimated to fit.
+    A warning is printed when a slide probably still overflows at --min-size.
+
+==============================================================================
+USAGE
+==============================================================================
+  marp2ppt talk.md                    writes talk.pptx next to talk.md, as a
+                                      plain white deck (no template)
+  marp2ppt talk.md -t template.ppt    same, with the look of template.ppt
+  marp2ppt talk.md -t ~/templates/cvct.pptx -o /tmp/talk.pptx --session "Bayes" -f
+  marp2ppt talk.md -t vu_template1.potx                  VU template: campus-view
+                                      title slide, black content slides
+  marp2ppt talk.md -t vu_template1.potx --title-layout 6 --content-layout "Text Only (White)"
+                                      photo + black-panel title slide, white content
+  marp2ppt --list-layouts -t vu_template1.potx           show the layouts to choose from
+  marp2ppt --doc                      print this documentation
+  marp2ppt -h                         short summary of the options
+
+Options
+  markdown              the Marp .md file (image paths are relative to it)
+  -t, --template FILE   template .pptx, .ppt (if really pptx-format) or .potx.
+                        Only used when given: without it no template is used and
+                        a plain white 16:9 deck is made.
+  -o, --output FILE     output file.  Default: the .md name with .pptx
+  -f, --force           overwrite the output file if it exists
+  --session TEXT        text that replaces "[insert session]" on the title slide
+                        (without a template: a line under the title)
+  --title-slide N       template slide number of the title slide (default 1)
+  --content-slide N     template slide number of the content slide (default:
+                        the last slide of the template)
+  --no-title-slide      do not use a title slide; the first Markdown slide is an
+                        ordinary content slide (the template title slide is dropped)
+  --drop-extra          drop template slides other than the title/content slides
+                        (--title-slide, --content-slide, --drop-extra need a
+                        template with example slides, see TEMPLATES)
+  --title-layout L      layout templates only: layout of the title slide, by
+                        number (see --list-layouts), exact name, or part of a
+                        name ("Section Title Slide Option A (Black)").  Default
+                        for the VU template: "Title Slide Option A (Photo)"
+                        (the expansive campus view of its slide 3)
+  --content-layout L    layout templates only: layout of all other slides.
+                        Default for the VU template:
+                        "Bullet Slide Text Only (Black)"; e.g. "Text Only
+                        (White)" or "Alternative (White)" for white slides
+  --list-layouts        print the template's layouts (number, name, kinds of
+                        placeholders) and exit; needs -t
+  --logo FILE|none      layout templates only: picture for the title slide's
+                        logo placeholder (default: the logo found in the
+                        template's example slides, the white-text or dark-text
+                        version to suit the layout); none = no logo
+  --notes               put HTML comments of each slide into its speaker notes
+                        (by default comments are ignored, because Marp decks
+                        often use them to comment out material)
+  --max-size PT         largest body text size (default 22; layout templates:
+                        the template's first-level text size, 24 for VU)
+  --min-size PT         smallest body text size (default 12, scaled with the
+                        slide width for larger slides: 19 for the 16-inch VU slides)
+  --body-font NAME      body text font (default Calibri; titles keep the
+                        template's font; layout templates: the template's font
+                        unless this is given)
+  --math omml|text      omml (default): native PowerPoint equations via pandoc;
+                        text: Unicode-text approximation of formulas
+  --frac MODE           how inline \frac is drawn (display $$ fractions are always
+                        stacked at full size):
+                          auto     (default) skewed, like ½, when numerator and
+                                   denominator are each one number or letter
+                                   (1/2, 1/n, a/b); stacked otherwise.  Skewed
+                                   fractions are as tall as the text around them.
+                          stacked  numerator over a horizontal bar over the
+                                   denominator (digits reduced); about twice as
+                                   tall as a letter, because PowerPoint's gaps
+                                   around the bar are fixed
+                          skewed   all inline fractions skewed
+                          linear   a/b on one line, ( ) added around compound
+                                   parts: (a + b)/n
+  --pandoc PATH         pandoc program to use (default: pandoc found on the PATH,
+                        else /opt/homebrew/bin/pandoc)
+  --doc                 print this documentation and exit
+
+==============================================================================
+MARKDOWN THAT IS UNDERSTOOD
+==============================================================================
+  Front matter       the leading  --- ... ---  YAML block (Marp settings) is ignored
+  Slide breaks       a line consisting of  ---
+  Slide title        the first heading (#, ##, ...) on the slide
+  Sub-headings       later headings on the slide become bold paragraphs
+  Lists              *, -, + bullets and 1. 2. numbered items; nesting by indentation
+                     (up to 4 levels); indented lines continue the previous item
+  Paragraphs         ordinary text lines (no bullet)
+  Inline             **bold** __bold__ *italic* _italic_ `code` [text](url)
+                     bare https://... links.  Bold text is shown in the accent color.
+                     `code` that looks like a web address (hbiostat.org/bayes) is
+                     made into a clickable https:// link.
+  Math               $...$ (inline) and $$...$$ (display, may span lines; set as
+                     its own centred paragraph) become NATIVE PowerPoint equations,
+                     editable with PowerPoint's equation editor (Insert > Equation).
+                     LaTeX is translated by pandoc (see INSTALLATION), which covers
+                     essentially all of LaTeX math: fractions, sums/integrals with
+                     limits, matrices (pmatrix, bmatrix, cases, aligned ...), accents,
+                     \mathbf, \mathbb, \text{...}, \operatorname, \left( \right) ...
+                     Macros defined with \newcommand / \renewcommand /
+                     \DeclareMathOperator anywhere in the deck (also inside $...$ or
+                     an HTML comment, as Marp/MathJax decks often do) are applied.
+                     Dollar rules follow pandoc/Marp: the opening $ must not be
+                     followed by a space, the closing $ must not be preceded by a
+                     space or followed by a digit, so "costs $5 and $10" stays text;
+                     \$ is a literal dollar sign.  No math inside `code`.
+                     Equations in slide titles and on the title slide are shown as
+                     Unicode text (see below).
+                     An equation pandoc cannot translate (e.g. an undefined command)
+                     is shown as Unicode text and a warning names it.
+                     Each text box holding equations also stores a Unicode-text copy,
+                     shown by programs that cannot display PowerPoint equations
+                     (Keynote, LibreOffice, very old PowerPoint).
+                     --math text  turns native equations off: every formula is then
+                     approximated by Unicode text (Greek letters, \in \cup \le ...,
+                     H_0 -> H₀, 23^{\text{rd}} -> 23ʳᵈ, \frac{a}{b} -> a/b, matrices
+                     -> (a, b; c, d)).  This also happens when pandoc is not found.
+  Blockquotes        > lines become a small reference line at the bottom of the
+                     slide (Marp decks often put citations/URLs there)
+  Code blocks        ``` fenced blocks, set in Courier New
+  Tables             pipe tables  | a | b |  with a  |---|---|  separator line
+  HTML               tags are removed; <br> and <p> start a new line
+  Images             ![bg right:45% fit](fig.png)  picture in the right 45% of the
+                                                    slide, text on the left
+                     ![bg left:60%](fig.png)        picture in the left 60%, text on
+                                                    the right (text vertically centred
+                                                    if it has no bullets, e.g. a caption)
+                     ![bg](fig.png), ![w:900](fig.png), ![](fig.png)
+                                                    picture in the content area, below
+                                                    any text, scaled to fit
+                     Several pictures on one slide are stacked vertically.
+                     Marp size/filter keywords (fit, w:, h:, sepia, ...) are ignored;
+                     any other words in the alt text become the picture's alt text.
+  Comments           <!-- ... --> are ignored, or become speaker notes with --notes;
+                     Marp directives such as <!-- _class: lead --> are always ignored.
+
+Title slide: the first heading of the first Markdown slide is the talk title,
+the first other line is the speaker's name, and every further line
+(affiliation, meeting, date ...) is added in small type below the name.
+
+Not supported: Marp themes/CSS (the template supplies the look), columns made
+with HTML/CSS, fragmented lists, slide-specific background colours, videos.
+
+==============================================================================
+TEMPLATES
+==============================================================================
+A template is used only when given with -t/--template; otherwise marp2ppt
+generates a plain white 16:9 deck itself (see the PLAIN_* constants under
+"no template" in the program to change its colours or margins).
+
+The template is a normal PowerPoint file containing example slides (not only
+slide masters).  The defaults fit a typical conference template such as the
+CVCT 2026 template:
+
+  slide 1   title slide.  A text box containing the placeholder texts
+            "[insert title]", "[insert full name]" (or "[insert name]") and
+            optionally "[insert session]".  These strings are replaced, keeping
+            the template's fonts/colours; labels next to them ("TITLE:",
+            "NAME:") are left alone.  Empty spacer paragraphs in that text box
+            are removed and the remaining lines spaced evenly.
+  slide 2.. any extra slides (e.g. "Disclosures") -- copied unchanged
+  last      the content slide.  Its FIRST text box is used as the slide-title
+            box (its font, size and colour are kept; it is moved to the top-left
+            and widened); any other paragraphs in that box ("Your text here")
+            are removed.  The slide's background picture, logos and other
+            decoration are copied to every content slide.
+
+There are two kinds of template, recognised automatically:
+
+  EXAMPLE-SLIDE templates (like CVCT): some slide contains "[insert title]".
+  Slides are copied from the template's example slides as described above;
+  colours/margins come from the constants named below.
+
+  LAYOUT templates (any template without "[insert title]", typically a .potx
+  such as the Vanderbilt vu_template1.potx): every slide is created from one
+  of the template's slide LAYOUTS (Home > Layout in PowerPoint) and its
+  placeholders are filled -- title into the title placeholder; on the title
+  slide the session (--session), the author and the remaining lines of the
+  first Markdown slide into the text placeholder below it; on content slides
+  the body into the largest text placeholder (a smaller "subtitle" text
+  placeholder is removed and the body moved up into its place).  Fonts,
+  colours, bullet characters, sizes, backgrounds, photos, logos and slide
+  numbers all come from the template, so black layouts get light text, white
+  layouts dark text.  Equations take the text colour too.  The template's own
+  example slides are not included.  Choose layouts with --title-layout and
+  --content-layout (number, name or part of name; --list-layouts shows them).
+  Defaults: the first of TITLE_LAYOUT_DEFAULTS / CONTENT_LAYOUT_DEFAULTS in
+  the program that the template has (for VU: "Title Slide Option A (Photo)",
+  the campus view, and "Bullet Slide Text Only (Black)"), else a layout named like
+  "Title Slide" / "Title and Content".  The title-slide logo placeholder is
+  filled with the logo picture of the template's example slides (--logo).
+  A .potx is read directly; it is not modified.
+
+To use another example-slide template:
+  * Make sure it is .pptx (or .potx).  A Google-Slides or old PowerPoint file
+    named .ppt is accepted only if it is really in the newer zip format (the
+    Unix command  file template.ppt  should say "Microsoft PowerPoint 2007+").
+    Otherwise open it in PowerPoint and Save As .pptx.
+  * Put the placeholder strings above on its title slide, or point
+    --title-slide at the right slide; if the strings are missing a warning is
+    printed and that slide is left as is.  Use --no-title-slide for templates
+    without a title slide.
+  * Point --content-slide at a slide with the wanted background whose first
+    text box is the title.  It does not matter what text it contains.
+  * Body text, pictures and tables are placed by the layout constants in the
+    section "layout" of this program (LEFT, RIGHT, TITLE_TOP, BODY_TOP,
+    BOTTOM_FRAC ...), in inches, measured for a 10 x 5.625 inch (16:9) slide
+    with a logo in the lower right corner.  Adjust them for templates whose
+    decoration needs different margins.  Accent colour (bullets, bold, links)
+    and text colours are the ACCENT, TEXT and MUTED constants under "style".
+
+==============================================================================
+INSTALLATION
+==============================================================================
+marp2ppt is this one file.  Everything else it needs is listed here; nothing
+is downloaded or installed automatically.
+
+1. Python 3 (3.9 or newer).  macOS: install Homebrew Python with
+       brew install python
+   (Homebrew itself: see https://brew.sh).  Other systems: https://python.org
+   or the system package manager.  Check with   python3 --version
+
+2. Three Python packages, installed into a private "virtual environment" so
+   they cannot conflict with any other Python software (Homebrew's Python
+   refuses a plain "pip install" anyway):
+       python-pptx   reads/writes PowerPoint files (pulls in XlsxWriter)
+       lxml          XML editing
+       Pillow        reads picture sizes
+   Create the environment and install them with two commands:
+       python3 -m venv ~/.local/share/marp2ppt/venv
+       ~/.local/share/marp2ppt/venv/bin/pip install python-pptx lxml Pillow
+
+3. Make the program runnable.  The first line of this file ("#!...") names the
+   Python of that environment, so put the file on the PATH and mark it
+   executable:
+       cp marp2ppt ~/bin/            (~/bin must be on the PATH)
+       chmod +x ~/bin/marp2ppt
+   If the environment is created somewhere else, change that first line to
+   its .../venv/bin/python, or run the program as
+       /path/to/venv/bin/python ~/bin/marp2ppt talk.md
+   After a Python upgrade the environment may stop working ("bad interpreter"
+   or import errors): delete ~/.local/share/marp2ppt and repeat step 2.
+
+4. pandoc -- needed for native PowerPoint equations ($...$, $$...$$).  It is
+   a separate program, not a Python package (https://pandoc.org; tested with
+   pandoc 3.14).  macOS:
+       brew install pandoc
+   Other systems: https://pandoc.org/installing.html.  Check with
+   pandoc --version.  Without pandoc, marp2ppt prints a warning and shows
+   equations as Unicode text (--math text).  If pandoc is not on the PATH,
+   give its location with --pandoc /path/to/pandoc.
+
+5. Fonts (on the computer that shows the slides, not needed to run marp2ppt):
+   equations use Cambria Math and body text Calibri, both installed with
+   Microsoft Office.  Fonts named by a template (e.g. Oswald in the CVCT
+   template) must also be installed there, or PowerPoint substitutes another
+   font.
+
+Not needed: Marp itself, LibreOffice or PowerPoint (marp2ppt writes the .pptx
+file directly).  To view the result without PowerPoint, Keynote or LibreOffice
+can open it.
+"""
+import argparse
+import copy
+import math
+import os
+import re
+import shutil
+import sys
+
+# Third-party packages (see INSTALLATION): lxml, Pillow, python-pptx.
+# pandoc is a separate program, run by MathConverter.convert().
+try:
+    from lxml import etree
+    from PIL import Image
+    from pptx import Presentation
+    from pptx.dml.color import RGBColor
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+    from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+    from pptx.oxml.ns import qn
+    from pptx.util import Emu, Inches, Pt
+except ImportError as e:  # pragma: no cover
+    sys.exit(f"marp2ppt: missing Python package ({e}).  Install with:\n"
+             "  python3 -m venv ~/.local/share/marp2ppt/venv\n"
+             "  ~/.local/share/marp2ppt/venv/bin/pip install python-pptx lxml Pillow\n"
+             "and make sure the first line of marp2ppt names "
+             "~/.local/share/marp2ppt/venv/bin/python  (see marp2ppt --doc)")
+
+# ----------------------------------------------------------------------------- style
+# Colours used for text added by marp2ppt (titles keep the template's own colour).
+ACCENT = RGBColor(0x00, 0x00, 0xFF)      # bullets, bold, links (template title blue)
+TEXT = RGBColor(0x1A, 0x1A, 0x1A)
+MUTED = RGBColor(0x55, 0x55, 0x55)
+CODE_FONT = "Courier New"
+HLINK_EXT_URI = "{A12FA001-AC4F-418D-AE19-62706E023703}"
+HLINK_NS = "http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor"
+
+# Layout mode (templates without "[insert title]" example slides, e.g. .potx
+# files): text then inherits font, colour, bullets and spacing from the
+# template's slide layouts.  main() switches these when it uses layout mode:
+LAYOUT_MODE = False
+PARA_BEFORE = (7, 3)       # space before a paragraph, pt: level 0, deeper levels
+SUB_STEP = 2               # each list level is this many pt smaller
+
+# ----------------------------------------------------------------------------- layout
+# Positions in inches for a 10 x 5.625 in (16:9) slide; adjust for other templates.
+#   LEFT/RIGHT   left and right margins of title and body text
+#   TITLE_TOP    top of the slide-title text box
+#   BODY_TOP     top of the body text (pushed down 0.5 in when a title wraps)
+#   BOTTOM_FRAC  body text and pictures end above this fraction of the slide
+#                height (leaves room for a logo in the lower right)
+#   FOOTER_H     height of the blockquote reference line; GAP = spacing
+LEFT = 0.86
+RIGHT = 0.8
+TITLE_TOP = 0.42
+BODY_TOP = 1.2
+BOTTOM_FRAC = 0.88        # body must end above this fraction of slide height (logo)
+FOOTER_H = 0.3
+GAP = 0.2
+
+# ----------------------------------------------------------------------------- LaTeX
+GREEK = dict(alpha="α", beta="β", gamma="γ", delta="δ", epsilon="ε", varepsilon="ε",
+             zeta="ζ", eta="η", theta="θ", vartheta="ϑ", iota="ι", kappa="κ",
+             lambda_="λ", mu="μ", nu="ν", xi="ξ", pi="π", rho="ρ", sigma="σ", tau="τ",
+             upsilon="υ", phi="φ", varphi="φ", chi="χ", psi="ψ", omega="ω",
+             Gamma="Γ", Delta="Δ", Theta="Θ", Lambda="Λ", Xi="Ξ", Pi="Π", Sigma="Σ",
+             Upsilon="Υ", Phi="Φ", Psi="Ψ", Omega="Ω")
+GREEK["lambda"] = GREEK.pop("lambda_")
+SYMBOLS = {
+    "in": "∈", "notin": "∉", "cup": "∪", "cap": "∩", "rightarrow": "→", "to": "→",
+    "leftarrow": "←", "Rightarrow": "⇒", "Leftarrow": "⇐", "leftrightarrow": "↔",
+    "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "neq": "≠", "ne": "≠",
+    "approx": "≈", "equiv": "≡", "sim": "~", "propto": "∝", "times": "×", "cdot": "·",
+    "pm": "±", "mp": "∓", "infty": "∞", "sum": "Σ", "prod": "Π", "int": "∫",
+    "partial": "∂", "nabla": "∇", "mid": "|", "vert": "|", "ldots": "…", "dots": "…",
+    "cdots": "⋯", "subset": "⊂", "subseteq": "⊆", "supset": "⊃", "emptyset": "∅",
+    "forall": "∀", "exists": "∃", "neg": "¬", "land": "∧", "lor": "∨", "wedge": "∧",
+    "vee": "∨", "circ": "∘", "degree": "°", "prime": "′", "ll": "≪", "gg": "≫",
+    "log": "log", "exp": "exp", "min": "min", "max": "max", "Pr": "Pr", "lim": "lim",
+    "sqrt": "√", "quad": " ", "qquad": "  ", "{": "{", "}": "}", "%": "%", "$": "$",
+    "&": "&", "_": "_", ",": " ", ";": " ", ":": " ", " ": " ", "!": "",
+}
+SUP = dict(zip("0123456789+-=()niabcdefghjklmoprstuvwxyzABDEGHIJKLMNOPRTUVW",
+               "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱᵃᵇᶜᵈᵉᶠᵍʰʲᵏˡᵐᵒᵖʳˢᵗᵘᵛʷˣʸᶻᴬᴮᴰᴱᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾᴿᵀᵁⱽᵂ"))
+SUP["T"] = "ᵀ"
+SUB = dict(zip("0123456789+-=()aehijklmnoprstuvx", "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ"))
+ACCENTS = {"hat": "̂", "bar": "̄", "tilde": "̃", "dot": "̇",
+           "vec": "⃗", "overline": "̄"}
+
+
+def _group(s, i):
+    """Return (content, next_index) of a {group} or single token starting at s[i]."""
+    while i < len(s) and s[i] == " ":
+        i += 1
+    if i >= len(s):
+        return "", i
+    if s[i] == "{":
+        depth, j = 1, i + 1
+        while j < len(s) and depth:
+            depth += {"{": 1, "}": -1}.get(s[j], 0)
+            j += 1
+        return s[i + 1:j - 1], j
+    if s[i] == "\\":
+        m = re.match(r"\\([A-Za-z]+|.)", s[i:])
+        return m.group(0), i + len(m.group(0))
+    return s[i], i + 1
+
+
+MATRIX_ENV = re.compile(r"\\begin\{([pbvBV]?matrix|array|cases|aligned|align\*?|gathered|split)\}"
+                        r"(?:\{[^{}]*\})?(.*?)\\end\{\1\}", re.S)
+MATRIX_DELIMS = {"pmatrix": "()", "bmatrix": "[]", "Bmatrix": "{}", "vmatrix": "||", "Vmatrix": "‖‖"}
+
+
+def _env2text(m):
+    """\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}  ->  (a, b; c, d)"""
+    rows = [r.strip() for r in re.split(r"\\\\", m.group(2)) if r.strip()]
+    sep = ", " if "matrix" in m.group(1) or m.group(1) == "array" else " "
+    body = "; ".join(sep.join(c.strip() for c in r.split("&")) for r in rows)
+    l, r = MATRIX_DELIMS.get(m.group(1), "  ")
+    return (l + body + r).strip() if m.group(1) != "cases" else "\\{ " + body
+
+
+def latex2text(s):
+    """Approximate a LaTeX formula by Unicode text (used with --math text, and as
+    the fallback shown by viewers that cannot display PowerPoint equations)."""
+    s = MATRIX_ENV.sub(_env2text, s)
+    out, i = [], 0
+    while i < len(s):
+        c = s[i]
+        if c == "\\":
+            m = re.match(r"\\([A-Za-z]+|.)", s[i:])
+            name = m.group(1)
+            i += len(m.group(0))
+            if name in ("text", "textrm", "mathrm", "mathbf", "mathit", "textbf",
+                        "textit", "operatorname", "mathcal", "mathbb", "boldsymbol"):
+                g, i = _group(s, i)
+                out.append(latex2text(g) if not name.startswith("text") else g)
+            elif name == "frac":
+                a, i = _group(s, i)
+                b, i = _group(s, i)
+                a, b = latex2text(a), latex2text(b)
+                wrap = lambda t: t if re.fullmatch(r"[\w.]+", t) else f"({t})"
+                out.append(f"{wrap(a)}/{wrap(b)}")
+            elif name in ACCENTS:
+                g, i = _group(s, i)
+                g = latex2text(g)
+                out.append(g + ACCENTS[name] if len(g) == 1 else g)
+            elif name == "sqrt":
+                g, i = _group(s, i)
+                g = latex2text(g)
+                out.append("√" + (g if len(g) == 1 else f"({g})"))
+            elif name in ("left", "right", "big", "Big", "bigg", "Bigg", "displaystyle",
+                          "limits", "nolimits"):
+                pass
+            elif name in GREEK:
+                out.append(GREEK[name])
+            elif name in SYMBOLS:
+                out.append(SYMBOLS[name])
+            else:
+                out.append(name)
+        elif c in "^_":
+            g, i = _group(s, i + 1)
+            g = latex2text(g)
+            table = SUP if c == "^" else SUB
+            if g and all(ch in table for ch in g):
+                out.append("".join(table[ch] for ch in g))
+            else:
+                out.append(("^" if c == "^" else "_") + (g if len(g) == 1 else f"({g})"))
+        elif c in "{}":
+            i += 1
+        elif c == "~":
+            out.append(" ")
+            i += 1
+        else:
+            out.append(c)
+            i += 1
+    text = "".join(out)
+    # spaces inside a formula should not break across lines
+    return re.sub(r" +", " ", text.strip())
+
+
+# ----------------------------------------------------------------------------- native equations
+# LaTeX math is converted to native PowerPoint equations (OMML, "Office Math
+# Markup Language", the format of PowerPoint's and Word's equation editor) by
+# pandoc: all equations of the deck are written to one temporary Markdown file,
+# pandoc converts it to a Word .docx, and the <m:oMath> elements are taken back
+# out of word/document.xml in order.  Each equation is then adapted to
+# PowerPoint (every math run gets an <a:rPr> with font/size/colour) and placed
+# in the paragraph inside <a14:m>.  A text box holding equations is wrapped in
+#   <mc:AlternateContent>
+#     <mc:Choice Requires="a14"> text box with the equations </mc:Choice>
+#     <mc:Fallback> same text box, equations replaced by Unicode text </mc:Fallback>
+#   </mc:AlternateContent>
+# as PowerPoint itself does, so viewers without equation support (Keynote,
+# LibreOffice, older PowerPoint) show the latex2text() rendering instead.
+M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+A14_NS = "http://schemas.microsoft.com/office/drawing/2010/main"
+MC_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+FB_ATTR = "{urn:marp2ppt}fallback"        # temporary marker, removed before saving
+MATH_FONT = "Cambria Math"
+MARKER = "MARP2PPTEQ"
+# \newcommand / \renewcommand / \DeclareMathOperator definitions anywhere in the deck
+MACRO_DEF = re.compile(
+    r"\\(?:re)?newcommand\s*\{?\\[A-Za-z]+\}?\s*(?:\[\d\])?\s*"
+    r"\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}"
+    r"|\\DeclareMathOperator\*?\s*\{\\[A-Za-z]+\}\s*\{[^{}]*\}")
+# OMML structures and the name of their property element (which may hold <m:ctrlPr>)
+OMML_PR = {s: s + "Pr" for s in ("f", "nary", "d", "sSub", "sSup", "sSubSup", "sPre", "rad",
+                                 "acc", "bar", "func", "limLow", "limUpp", "m", "eqArr",
+                                 "box", "borderBox", "groupChr", "phant")}
+# Inline stacked fractions.  PowerPoint draws an inline fraction's numerator/
+# denominator only slightly smaller than the text, so their runs are set to
+# INLINE_FRAC_SCALE of the text size (PowerPoint's own reduction still applies
+# on top).  The gaps around the bar are fixed by PowerPoint/Cambria Math and
+# cannot be reduced (the size of the fraction's own <m:ctrlPr> was tried: no
+# effect), so a stacked 1/2 stays about 2.1 times as tall as θ; in Marp/KaTeX
+# it is about 1.7 times.  For text-height fractions use --frac auto or skewed.
+# Display ($$) fractions keep full size.  Only outermost fractions are changed;
+# PowerPoint shrinks nested ones itself.
+INLINE_FRAC_SCALE = 0.85
+# How inline \frac is drawn (--frac):
+#   auto     (default) skewed (like ½, as tall as the text) when numerator and
+#            denominator are a single number or letter (1/2, 1/n, a/b), stacked
+#            otherwise
+#   stacked  all stacked, horizontal bar (taller than the text, see above)
+#   skewed   all skewed;  linear  all as a/b on one line, with parentheses
+#            added around compound numerators/denominators
+# Display ($$) fractions are always stacked at full size.
+FRAC_MODE = "auto"
+SIMPLE_FRAC_PART = re.compile(r"^[\w.]{1,4}$")
+TALL_MATH = re.compile(r"\\(frac|dfrac|tfrac|sum|prod|int|oint|lim|binom|begin|over|"
+                       r"underbrace|overbrace|underset|overset|sqrt|substack|cases)")
+
+
+class MathConverter:
+    """Converts LaTeX strings to OMML with one pandoc run; caches the results."""
+
+    def __init__(self, enabled, pandoc, warn):
+        self.enabled = enabled
+        self.pandoc = pandoc
+        self.warn = warn
+        self.macros = []
+        self.cache = {}          # (latex, display) -> OMML element, or None if it failed
+
+    def convert(self, items):
+        items = [it for it in dict.fromkeys(items) if it not in self.cache]
+        if not self.enabled or not items:
+            return
+        import subprocess
+        import tempfile
+        import zipfile
+        src = "\n\n".join(self.macros) + "\n\n"
+        for k, (tex, display) in enumerate(items):
+            tex1 = re.sub(r"\n\s*\n", "\n", tex.strip())
+            src += f"{MARKER}{k}\n\n" + (f"$$\n{tex1}\n$$" if display else f"${tex1}$") + "\n\n"
+        with tempfile.TemporaryDirectory() as d:
+            mdf, docx = os.path.join(d, "eq.md"), os.path.join(d, "eq.docx")
+            with open(mdf, "w", encoding="utf-8") as fh:
+                fh.write(src)
+            r = subprocess.run([self.pandoc, "-f", "markdown", "-o", docx, mdf],
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                self.warn(f"pandoc failed ({r.stderr.strip()}); equations shown as text")
+                for it in items:
+                    self.cache[it] = None
+                return
+            with zipfile.ZipFile(docx) as z:
+                doc = etree.fromstring(z.read("word/document.xml"))
+        found, cur = {}, None
+        for el in doc.iter():
+            if el.tag == f"{{{W_NS}}}t" and el.text and el.text.startswith(MARKER):
+                cur = int(el.text[len(MARKER):].strip() or -1)
+            elif cur is not None and el.tag in (f"{{{M_NS}}}oMathPara", f"{{{M_NS}}}oMath"):
+                found[cur] = el
+                cur = None
+        for k, it in enumerate(items):
+            el = found.get(k)
+            if el is not None and el.tag == f"{{{M_NS}}}oMath" and it[1]:
+                para = etree.Element(f"{{{M_NS}}}oMathPara")
+                para.append(copy.deepcopy(el))
+                el = para
+            if el is None:
+                self.warn(f"could not convert ${it[0]}$ to an equation; shown as text")
+            self.cache[it] = el
+
+    def get(self, tex, display=False):
+        return self.cache.get((tex, display)) if self.enabled else None
+
+
+MATH = MathConverter(False, None, lambda m: None)    # replaced in main()
+
+
+def _math_rpr(size, color, italic=None, bold=False):
+    rPr = etree.Element(qn("a:rPr"))
+    rPr.set("lang", "en-US")
+    rPr.set("sz", str(int(size * 100)))
+    if italic is not None:
+        rPr.set("i", "1" if italic else "0")
+    if bold:
+        rPr.set("b", "1")
+    if color is not None:                      # None: inherit (layout mode)
+        fill = etree.SubElement(rPr, qn("a:solidFill"))
+        etree.SubElement(fill, qn("a:srgbClr")).set("val", str(color))
+    lat = etree.SubElement(rPr, qn("a:latin"))
+    lat.set("typeface", MATH_FONT)
+    lat.set("panose", "02040503050406030204")
+    lat.set("pitchFamily", "18")
+    lat.set("charset", "0")
+    return rPr
+
+
+def omml_for_pptx(src, size, color, inline=True):
+    """Copy of a pandoc OMML element with PowerPoint run properties added."""
+    el = copy.deepcopy(src)
+    for w in [e for e in el.iter() if isinstance(e.tag, str) and e.tag.startswith(f"{{{W_NS}}}")]:
+        w.getparent().remove(w)
+    m = lambda n: f"{{{M_NS}}}{n}"
+    for r in el.iter(m("r")):
+        mrpr = r.find(m("rPr"))
+        sty = mrpr.find(m("sty")) if mrpr is not None else None
+        sty = sty.get(m("val")) if sty is not None else "i"
+        if mrpr is not None and mrpr.find(m("nor")) is not None:
+            sty = "p"                                   # \text{...}: upright
+        r.insert(1 if mrpr is not None else 0,
+                 _math_rpr(size, color, italic=sty in ("i", "bi"), bold=sty in ("b", "bi")))
+    for name, prname in OMML_PR.items():
+        for s in list(el.iter(m(name))):
+            pr = s.find(m(prname))
+            if pr is None:
+                pr = etree.Element(m(prname))
+                s.insert(0, pr)
+            if pr.find(m("ctrlPr")) is None:
+                etree.SubElement(pr, m("ctrlPr")).append(_math_rpr(size, color, italic=True))
+    if inline:
+        for f in list(el.iter(m("f"))):
+            parts = [p for p in f if p.tag in (m("num"), m("den"))]
+            nested = any(a.tag == m("f") for a in f.iterancestors())
+            mode = FRAC_MODE
+            if mode == "auto":
+                mode = "skewed" if all(_simple_frac_part(p) for p in parts) else "stacked"
+            if mode == "stacked":
+                # outermost fractions only: PowerPoint itself shrinks nested ones further
+                if not nested:
+                    for part in parts:
+                        for rpr in part.iter(qn("a:rPr")):
+                            rpr.set("sz", str(max(100, int(int(rpr.get("sz")) * INLINE_FRAC_SCALE))))
+                continue
+            _set_frac_type(f, "skw" if mode == "skewed" else "lin")
+            if mode == "linear":
+                for part in parts:
+                    if not _simple_frac_part(part):
+                        _parenthesize(part, size, color)
+    return el
+
+
+def _simple_frac_part(part):
+    """True if a numerator/denominator is one short number or symbol (1, 12, n, θ)."""
+    kids = list(part)
+    if len(kids) != 1 or kids[0].tag != f"{{{M_NS}}}r":
+        return False
+    t = kids[0].find(f"{{{M_NS}}}t")
+    return t is not None and bool(SIMPLE_FRAC_PART.match(t.text or ""))
+
+
+def _set_frac_type(f, val):
+    m = lambda n: f"{{{M_NS}}}{n}"
+    fpr = f.find(m("fPr"))
+    if fpr is None:
+        fpr = etree.Element(m("fPr"))
+        f.insert(0, fpr)
+    typ = fpr.find(m("type"))
+    if typ is None:
+        typ = etree.Element(m("type"))
+        fpr.insert(0, typ)
+    typ.set(m("val"), val)
+
+
+def _parenthesize(part, size, color):
+    """Wrap the content of a numerator/denominator in ( ), for linear fractions."""
+    m = lambda n: f"{{{M_NS}}}{n}"
+    d = etree.Element(m("d"))
+    dpr = etree.SubElement(d, m("dPr"))
+    etree.SubElement(dpr, m("ctrlPr")).append(_math_rpr(size, color, italic=True))
+    e = etree.SubElement(d, m("e"))
+    for kid in list(part):
+        e.append(kid)
+    part.append(d)
+
+
+def add_math(par, omml, fallback):
+    """Append an equation to a python-pptx paragraph."""
+    wrap = etree.Element(f"{{{A14_NS}}}m", nsmap={"a14": A14_NS, "m": M_NS})
+    wrap.append(omml)
+    wrap.set(FB_ATTR, fallback)
+    end = par._p.find(qn("a:endParaRPr"))
+    if end is not None:
+        end.addprevious(wrap)
+    else:
+        par._p.append(wrap)
+
+
+def wrap_math_shapes(slide, font):
+    """Put each shape containing equations into mc:AlternateContent with a text fallback."""
+    tree = slide.shapes._spTree
+    for shape in list(tree):
+        ms = list(shape.iter(f"{{{A14_NS}}}m"))
+        if not ms:
+            continue
+        fb_shape = copy.deepcopy(shape)
+        for orig, fb in zip(ms, list(fb_shape.iter(f"{{{A14_NS}}}m"))):
+            text = orig.attrib.pop(FB_ATTR, "")
+            # size/colour of the fallback text = those of the equation's first run
+            arpr = orig.find(f".//{{{M_NS}}}r/{qn('a:rPr')}")
+            r = etree.Element(qn("a:r"))
+            rpr = copy.deepcopy(arpr) if arpr is not None else etree.Element(qn("a:rPr"))
+            for attr in ("i", "b"):
+                rpr.attrib.pop(attr, None)
+            lat = rpr.find(qn("a:latin"))
+            if lat is not None:
+                for a in list(lat.attrib):
+                    del lat.attrib[a]
+                lat.set("typeface", font)
+            r.append(rpr)
+            etree.SubElement(r, qn("a:t")).text = text
+            fb.getparent().replace(fb, r)
+        ac = etree.Element(f"{{{MC_NS}}}AlternateContent", nsmap={"mc": MC_NS})
+        shape.addprevious(ac)
+        choice = etree.SubElement(ac, f"{{{MC_NS}}}Choice", nsmap={"a14": A14_NS})
+        choice.set("Requires", "a14")
+        choice.append(shape)
+        etree.SubElement(ac, f"{{{MC_NS}}}Fallback").append(fb_shape)
+        etree.cleanup_namespaces(ac, top_nsmap={"mc": MC_NS, "a14": A14_NS, "m": M_NS})
+
+
+# ----------------------------------------------------------------------------- inline markdown
+INLINE = re.compile(
+    r"`(?P<code>[^`]+)`"
+    r"|(?<![\\$])\$(?![\s$])(?P<math>(?:\\.|[^$\\\n])+?)(?<![\s\\])\$(?!\d)"
+    r"|\[(?P<ltext>[^\]]+)\]\((?P<lurl>[^)\s]+)\)"
+    r"|\*\*(?P<b1>.+?)\*\*|__(?P<b2>.+?)__"
+    r"|\*(?P<i1>[^*\s][^*]*?)\*|(?<![\w\\])_(?P<i2>[^_\s][^_]*?)_(?!\w)"
+    r"|(?P<url>https?://[^\s)>\]]+)")
+DOMAIN = re.compile(r"^(?:https?://)?[\w-]+(\.[\w-]+)*\.(org|com|edu|net|io|gov|ai|dev|info|uk|ca|de)(/\S*)?$")
+
+
+def parse_inline(text, base=None):
+    """Return list of (text, attrs) runs."""
+    base = dict(base or {})
+    runs, pos = [], 0
+    for m in INLINE.finditer(text):
+        if m.start() > pos:
+            runs.append((text[pos:m.start()].replace("\\$", "$"), base))
+        g = m.groupdict()
+        if g["code"] is not None:
+            a = dict(base, code=True)
+            if DOMAIN.match(g["code"]):
+                a["link"] = g["code"] if g["code"].startswith("http") else "https://" + g["code"]
+            runs.append((g["code"], a))
+        elif g["math"] is not None:
+            tex = MACRO_DEF.sub("", g["math"]).strip()
+            if tex:
+                runs.append((latex2text(tex), dict(base, math=tex)))
+        elif g["ltext"] is not None:
+            runs += parse_inline(g["ltext"], dict(base, link=g["lurl"]))
+        elif g["b1"] is not None or g["b2"] is not None:
+            runs += parse_inline(g["b1"] or g["b2"], dict(base, bold=True))
+        elif g["i1"] is not None or g["i2"] is not None:
+            runs += parse_inline(g["i1"] or g["i2"], dict(base, italic=True))
+        elif g["url"] is not None:
+            runs.append((g["url"], dict(base, link=g["url"])))
+        pos = m.end()
+    if pos < len(text):
+        runs.append((text[pos:].replace("\\$", "$"), base))
+    return [(t, a) for t, a in runs if t]
+
+
+def plain(text):
+    return "".join(t for t, _ in parse_inline(text))
+
+
+def strip_html(s):
+    s = re.sub(r"<br\s*/?>", "\n", s, flags=re.I)
+    s = re.sub(r"</?(p|div)[^>]*>", "\n", s, flags=re.I)
+    s = re.sub(r"<[^>]+>", "", s)
+    return (s.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">")
+             .replace("&amp;", "&"))
+
+
+# ----------------------------------------------------------------------------- markdown → slides
+def split_marp(md):
+    md = md.replace("\r\n", "\n")
+    if md.startswith("---\n"):
+        end = md.find("\n---", 4)
+        if end != -1:
+            md = md[end + 4:]
+    slides, cur, fence = [], [], False
+    for line in md.split("\n"):
+        if line.strip().startswith("```"):
+            fence = not fence
+        if not fence and re.fullmatch(r"\s*---\s*", line):
+            slides.append("\n".join(cur))
+            cur = []
+        else:
+            cur.append(line)
+    slides.append("\n".join(cur))
+    return [s for s in slides if s.strip() and strip_comments(s)[0].strip()] or []
+
+
+DIRECTIVE = re.compile(r"^\s*_?[A-Za-z]+\s*:")
+
+
+def strip_comments(s):
+    notes = []
+
+    def keep(m):
+        body = m.group(1).strip()
+        if body and not DIRECTIVE.match(body):
+            notes.append(body)
+        return ""
+    return re.sub(r"<!--(.*?)-->", keep, s, flags=re.S), notes
+
+
+IMG = re.compile(r"!\[(?P<alt>[^\]]*)\]\((?P<src>[^)\s]+)(?:\s+\"[^\"]*\")?\)")
+LIST = re.compile(r"^(?P<ind>\s*)(?P<mark>[*+-]|\d+[.)])\s+(?P<text>.*)$")
+
+
+def parse_slide(src):
+    """Return dict(title, blocks, images, footer, notes, raw_lines)."""
+    text, notes = strip_comments(src)
+    slide = dict(title=None, title_level=None, blocks=[], images=[], footer=[], notes=notes)
+    lines = text.split("\n")
+    i, indent_stack, para = 0, [], None
+
+    def flush_para():
+        nonlocal para
+        if para is not None:
+            slide["blocks"].append(dict(kind="para", level=0, text=para.strip()))
+            para = None
+
+    while i < len(lines):
+        line = lines[i]
+        # $...$ holding only \newcommand definitions produces no output
+        line = re.sub(r"\$\s*(?:" + MACRO_DEF.pattern + r")\s*(?:" + MACRO_DEF.pattern + r"\s*)*\$", "", line)
+        s = line.strip()
+        if s.startswith("```"):
+            flush_para()
+            j = i + 1
+            code = []
+            while j < len(lines) and not lines[j].strip().startswith("```"):
+                code.append(lines[j])
+                j += 1
+            slide["blocks"].append(dict(kind="code", level=0, text="\n".join(code)))
+            i = j + 1
+            continue
+        if s.startswith("$$"):
+            flush_para()
+            body = s[2:]
+            if len(body.rstrip()) >= 2 and body.rstrip().endswith("$$"):
+                tex = body.rstrip()[:-2]
+                i += 1
+            else:
+                parts, j = [body], i + 1
+                while j < len(lines) and "$$" not in lines[j]:
+                    parts.append(lines[j])
+                    j += 1
+                if j < len(lines):
+                    parts.append(lines[j].split("$$")[0])
+                tex = "\n".join(parts)
+                i = j + 1
+            tex = MACRO_DEF.sub("", tex).strip()
+            if tex:
+                slide["blocks"].append(dict(kind="math", level=0, text=tex))
+            continue
+        if not s:
+            flush_para()
+            indent_stack = []
+            i += 1
+            continue
+        imgs = list(IMG.finditer(s))
+        if imgs and IMG.sub("", s).strip() == "":
+            flush_para()
+            for m in imgs:
+                slide["images"].append(parse_image(m.group("alt"), m.group("src")))
+            i += 1
+            continue
+        m = re.match(r"^(#{1,6})\s+(.*)$", s)
+        if m:
+            flush_para()
+            if slide["title"] is None:
+                slide["title"], slide["title_level"] = m.group(2).strip(), len(m.group(1))
+            else:
+                slide["blocks"].append(dict(kind="head", level=0, text=m.group(2).strip()))
+            i += 1
+            continue
+        if s.startswith(">"):
+            flush_para()
+            q = strip_html(s.lstrip(">").strip())
+            if q:
+                slide["footer"].append(q)
+            i += 1
+            continue
+        if s.startswith("|") and i + 1 < len(lines) and re.match(r"^\s*\|?\s*:?-{2,}", lines[i + 1]):
+            flush_para()
+            rows = []
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                if not re.match(r"^\s*\|?\s*:?-{2,}", lines[i]):
+                    rows.append([c.strip() for c in lines[i].strip().strip("|").split("|")])
+                i += 1
+            slide["blocks"].append(dict(kind="table", level=0, rows=rows))
+            continue
+        m = LIST.match(line)
+        if m:
+            flush_para()
+            ind = len(m.group("ind").expandtabs(4))
+            while indent_stack and ind < indent_stack[-1]:
+                indent_stack.pop()
+            if not indent_stack or ind > indent_stack[-1]:
+                indent_stack.append(ind)
+            level = min(len(indent_stack) - 1, 3)
+            numbered = m.group("mark")[0].isdigit()
+            slide["blocks"].append(dict(kind="item", level=level, numbered=numbered,
+                                        text=strip_html(m.group("text")).strip()))
+            i += 1
+            continue
+        # continuation of a list item
+        if (slide["blocks"] and slide["blocks"][-1]["kind"] == "item" and para is None
+                and line[:1] in (" ", "\t")):
+            slide["blocks"][-1]["text"] += " " + strip_html(s)
+            i += 1
+            continue
+        # plain text / HTML
+        t = strip_html(line)
+        for k, piece in enumerate(t.split("\n")):
+            if k:
+                flush_para()
+            if piece.strip():
+                para = (para + " " if para else "") + piece.strip()
+        i += 1
+    flush_para()
+    return slide
+
+
+def parse_image(alt, src):
+    img = dict(src=src, bg=False, side=None, frac=0.5, caption=[])
+    for w in alt.split():
+        lw = w.lower()
+        if lw == "bg":
+            img["bg"] = True
+        elif lw.startswith(("left", "right")):
+            side, _, pct = lw.partition(":")
+            img["side"] = side
+            if pct:
+                try:
+                    img["frac"] = float(pct.rstrip("%")) / 100
+                except ValueError:
+                    pass
+        elif re.match(r"^(w|h|width|height|fit|contain|cover|auto|\d+%|brightness|blur|"
+                      r"contrast|grayscale|sepia|opacity|vertical|horizontal)\b", lw):
+            pass
+        else:
+            img["caption"].append(w)
+    if not img["bg"]:
+        img["side"] = None
+    return img
+
+
+# ----------------------------------------------------------------------------- pptx helpers
+def set_runs(par, runs, size, font, color=TEXT):
+    for text, a in runs:
+        omml = MATH.get(a["math"]) if a.get("math") else None
+        if omml is not None:
+            mcolor = ACCENT if (a.get("bold") and ACCENT is not None) else color
+            add_math(par, omml_for_pptx(omml, size, mcolor), text)
+            continue
+        r = par.add_run()
+        r.text = text
+        f = r.font
+        f.size = Pt(size)
+        if a.get("code"):
+            f.name = CODE_FONT
+        elif font:                                 # None: inherit (layout mode)
+            f.name = font
+        f.bold = bool(a.get("bold"))
+        f.italic = bool(a.get("italic"))
+        c = ACCENT if (a.get("bold") or a.get("link") or a.get("code")) else color
+        if c is not None:                          # None: inherit (layout mode)
+            f.color.rgb = c
+        if a.get("link"):
+            r.hyperlink.address = a["link"]
+            hl = r._r.find(qn("a:rPr")).find(qn("a:hlinkClick"))
+            ext = etree.SubElement(etree.SubElement(hl, qn("a:extLst")), qn("a:ext"))
+            ext.set("uri", HLINK_EXT_URI)
+            etree.SubElement(ext, f"{{{HLINK_NS}}}hlinkClr").set("val", "tx")
+
+
+def set_par(par, level, bullet, space_before, numbered=False):
+    pPr = par._p.get_or_add_pPr()
+    if LAYOUT_MODE:
+        # bullets, indents and spacing come from the template's text styles
+        for child in list(pPr):
+            pPr.remove(child)
+        for attr in ("marL", "indent"):
+            pPr.attrib.pop(attr, None)
+        if bullet:
+            if level:
+                pPr.set("lvl", str(level))
+            if numbered:
+                etree.SubElement(pPr, qn("a:buAutoNum")).set("type", "arabicPeriod")
+        else:
+            pPr.set("marL", "0")
+            pPr.set("indent", "0")
+            etree.SubElement(pPr, qn("a:buNone"))
+        return
+    step = Inches(0.28)
+    if bullet:
+        pPr.set("marL", str(int(step * (level + 1))))
+        pPr.set("indent", str(-int(step)))
+    else:
+        pPr.set("marL", str(int(step * level)))
+        pPr.set("indent", "0")
+    for child in list(pPr):
+        pPr.remove(child)
+    sb = etree.SubElement(pPr, qn("a:spcBef"))
+    etree.SubElement(sb, qn("a:spcPts")).set("val", str(int(space_before * 100)))
+    if bullet:
+        c = etree.SubElement(pPr, qn("a:buClr"))
+        etree.SubElement(c, qn("a:srgbClr")).set("val", str(ACCENT))
+        if numbered:
+            etree.SubElement(pPr, qn("a:buFont")).set("typeface", "+mj-lt")
+            etree.SubElement(pPr, qn("a:buAutoNum")).set("type", "arabicPeriod")
+        else:
+            etree.SubElement(pPr, qn("a:buFont")).set("typeface", "Arial")
+            etree.SubElement(pPr, qn("a:buChar")).set("char", "•–▪◦"[min(level, 3)])
+    else:
+        etree.SubElement(pPr, qn("a:buNone"))
+
+
+def textbox(slide, x, y, w, h, name):
+    tb = slide.shapes.add_textbox(Emu(int(x)), Emu(int(y)), Emu(int(w)), Emu(int(h)))
+    tb.name = name
+    tf = tb.text_frame
+    tf.word_wrap = True
+    tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
+    return tb, tf
+
+
+def text_color(c=None):
+    """Colour for added text: None in layout mode (inherit from the template)."""
+    return None if LAYOUT_MODE else (TEXT if c is None else c)
+
+
+def block_size(b, size):
+    return size - SUB_STEP * min(b["level"], 2) if b["kind"] in ("item", "para") else (
+        size - SUB_STEP if b["kind"] == "code" else size)
+
+
+def estimate_height(blocks, size, width_in):
+    """Rough height (inches) of blocks set at base size `size` in a box width_in wide."""
+    h = 0.0
+    for b in blocks:
+        sz = block_size(b, size)
+        if b["kind"] == "table":
+            h += len(b["rows"]) * (sz * 1.6) / 72 + 0.1
+            continue
+        if b["kind"] == "math":
+            ft = latex2text(b["text"])
+            rows = 1 + b["text"].count("\\\\")
+            tall = 2.0 if TALL_MATH.search(b["text"]) else 1.3
+            n = max(1, math.ceil(len(ft) * 0.5 * sz / 72 / width_in)) * rows
+            h += n * tall * sz * 1.2 / 72 + 8 / 72
+            continue
+        indent = 0.28 * (b["level"] + 1)
+        cw = (0.6 if b["kind"] == "code" else 0.45) * sz / 72  # avg char width, inches
+        cpl = max(8, int((width_in - indent) / cw))
+        lines = b["text"].split("\n") if b["kind"] == "code" else [plain(b["text"])]
+        n = sum(max(1, math.ceil(len(l) / cpl)) for l in lines)
+        if b["kind"] != "code" and MATH.enabled:   # built-up fractions, sums... are taller
+            n += 0.6 * len([t for t, a in parse_inline(b["text"])
+                            if a.get("math") and TALL_MATH.search(a["math"])])
+        before = PARA_BEFORE[b["level"] > 0] if b["kind"] != "code" else 3
+        h += n * sz * 1.2 / 72 + before / 72
+    return h
+
+
+def choose_size(blocks, width_in, height_in, max_size, min_size):
+    for size in range(max_size, min_size - 1, -1):
+        if estimate_height(blocks, size, width_in) <= height_in:
+            return size, True
+    return min_size, False
+
+
+def fill_body(slide, blocks, x, y, w, h, size, font, anchor_mid=False, shape=None):
+    if shape is None:
+        tb, tf = textbox(slide, x, y, w, h, "Body")
+    else:                                          # layout mode: the body placeholder
+        tb = shape
+        tb.left, tb.top, tb.width, tb.height = Emu(int(x)), Emu(int(y)), Emu(int(w)), Emu(int(h))
+        tf = tb.text_frame
+        tf.word_wrap = True
+        tx = tf._txBody
+        for p in tx.findall(qn("a:p"))[1:]:
+            tx.remove(p)
+        for r in list(tx.find(qn("a:p"))):
+            if r.tag != qn("a:pPr"):
+                tx.find(qn("a:p")).remove(r)
+    if anchor_mid:
+        tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+    first = True
+    table_blocks = []
+    for b in blocks:
+        if b["kind"] == "table":
+            table_blocks.append(b)
+            continue
+        lines = b["text"].split("\n") if b["kind"] == "code" else [b["text"]]
+        for k, line in enumerate(lines):
+            par = tf.paragraphs[0] if first else tf.add_paragraph()
+            first = False
+            sz = block_size(b, size)
+            if b["kind"] == "math":
+                set_par(par, 0, False, 8)
+                par.alignment = PP_ALIGN.CENTER
+                omml = MATH.get(b["text"], True)
+                if omml is not None:
+                    add_math(par, omml_for_pptx(omml, sz, text_color(), inline=False),
+                             latex2text(b["text"]))
+                else:
+                    set_runs(par, [(latex2text(b["text"]), {})], sz, font)
+            elif b["kind"] == "code":
+                set_par(par, 0, False, 0 if k else 6)
+                set_runs(par, [(line or " ", {"code": True})], sz, font, text_color())
+                if text_color() is not None:
+                    par.runs[0].font.color.rgb = TEXT
+            elif b["kind"] == "head":
+                set_par(par, 0, False, 10)
+                set_runs(par, parse_inline(line, {"bold": True}), sz + 1, font, text_color())
+            else:
+                set_par(par, b["level"], b["kind"] == "item",
+                        7 if b["level"] == 0 else 3, b.get("numbered", False))
+                set_runs(par, parse_inline(line), sz, font, text_color())
+    return tb, table_blocks
+
+
+def add_table(slide, rows, x, y, w, size, font):
+    nr, nc = len(rows), max(len(r) for r in rows)
+    rh = Pt(size * 1.6)
+    gf = slide.shapes.add_table(nr, nc, Emu(int(x)), Emu(int(y)), Emu(int(w)), Emu(int(rh * nr)))
+    tbl = gf.table
+    for r, row in enumerate(rows):
+        for c in range(nc):
+            cell = tbl.cell(r, c)
+            tf = cell.text_frame
+            par = tf.paragraphs[0]
+            set_runs(par, parse_inline(row[c] if c < len(row) else "",
+                                       {"bold": True} if r == 0 else {}), size, font)
+            if r == 0:
+                for run in par.runs:
+                    run.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+    return gf
+
+
+def add_picture_fit(slide, path, x, y, w, h, alt):
+    iw, ih = Image.open(path).size
+    scale = min(w / iw, h / ih)
+    pw, ph = iw * scale, ih * scale
+    pic = slide.shapes.add_picture(path, Emu(int(x + (w - pw) / 2)), Emu(int(y + (h - ph) / 2)),
+                                   Emu(int(pw)), Emu(int(ph)))
+    pic.name = os.path.basename(path)
+    pic._element.nvPicPr.cNvPr.set("descr", alt)
+    return pic
+
+
+def clone_slide(prs, src):
+    new = prs.slides.add_slide(src.slide_layout)
+    rid_map = {}
+    for rid, rel in src.part.rels.items():
+        if rel.reltype in (RT.SLIDE_LAYOUT, RT.NOTES_SLIDE):
+            continue
+        if rel.is_external:
+            rid_map[rid] = new.part.relate_to(rel.target_ref, rel.reltype, is_external=True)
+        else:
+            rid_map[rid] = new.part.relate_to(rel.target_part, rel.reltype)
+    cSld = copy.deepcopy(src._element.cSld)
+    for el in cSld.iter():
+        for attr in (qn("r:embed"), qn("r:id"), qn("r:link")):
+            v = el.get(attr)
+            if v in rid_map:
+                el.set(attr, rid_map[v])
+    # python-pptx caches the shape tree object, so copy into the existing elements
+    dst = new._element.cSld
+    for el in list(dst):
+        if el.tag != qn("p:spTree"):
+            dst.remove(el)
+    tree = dst.find(qn("p:spTree"))
+    for el in list(tree):
+        tree.remove(el)
+    for el in cSld:
+        if el.tag == qn("p:spTree"):
+            for child in el:
+                tree.append(child)
+        elif el.tag == qn("p:bg"):
+            dst.insert(0, el)
+        else:
+            dst.append(el)
+    return new
+
+
+def delete_slide(prs, slide):
+    lst = prs.slides._sldIdLst
+    for sid in list(lst):
+        if prs.part.related_part(sid.get(qn("r:id"))) is slide.part:
+            prs.part.drop_rel(sid.get(qn("r:id")))
+            lst.remove(sid)
+            return
+
+
+def set_notes(slide, notes):
+    if notes:
+        slide.notes_slide.notes_text_frame.text = "\n\n".join(notes)
+
+
+# ----------------------------------------------------------------------------- title slide
+def fill_title_slide(slide, md_slide, session, warn):
+    title = plain(md_slide["title"] or "")
+    extra = []
+    for b in md_slide["blocks"]:
+        extra += [l for l in plain(b["text"]).split("\n") if l.strip()] if "text" in b else []
+    name = extra.pop(0) if extra else ""
+    found = dict(title=None, name=None, session=None)
+    for shape in slide.shapes:
+        if not shape.has_text_frame:
+            continue
+        for p in shape.text_frame._txBody.findall(qn("a:p")):
+            for r in p.findall(qn("a:r")):
+                t = r.find(qn("a:t"))
+                if t is None or not t.text:
+                    continue
+                low = t.text.lower()
+                if "[insert title]" in low:
+                    t.text = re.sub(r"\[insert title\]", title, t.text, flags=re.I)
+                    found["title"] = p
+                elif "[insert full name]" in low or "[insert name]" in low:
+                    t.text = re.sub(r"\[insert (full )?name\]", name, t.text, flags=re.I)
+                    found["name"] = (p, r, shape)
+                elif "[insert session]" in low:
+                    if session:
+                        t.text = re.sub(r"\[insert session\]", session, t.text, flags=re.I)
+                    found["session"] = p
+    if found["title"] is None:
+        warn("title slide: no '[insert title]' text found; title not placed")
+    if session is None and found["session"] is not None:
+        warn("title slide: '[insert session]' left in place (use --session)")
+    if found["name"] is None:
+        if extra or name:
+            warn("title slide: no '[insert full name]' text found; author lines not placed")
+        return
+    name_p, name_r, shape = found["name"]
+    tx = shape.text_frame._txBody
+    # drop empty spacer paragraphs; space the remaining ones instead
+    for k, p in enumerate(tx.findall(qn("a:p"))):
+        if not "".join(t.text or "" for t in p.iter(qn("a:t"))).strip():
+            tx.remove(p)
+        elif k:
+            pPr = p.find(qn("a:pPr"))
+            sb = pPr.find(qn("a:spcBef")) if pPr is not None else None
+            if sb is not None:
+                sb.find(qn("a:spcPts")).set("val", "1800")
+    anchor = name_p
+    for line in extra:
+        p = copy.deepcopy(name_p)
+        for r in p.findall(qn("a:r")):
+            p.remove(r)
+        r = copy.deepcopy(name_r)
+        rPr = r.find(qn("a:rPr"))
+        if rPr is not None:
+            rPr.set("sz", "1400")
+        r.find(qn("a:t")).text = line
+        pPr = p.find(qn("a:pPr"))
+        sb = pPr.find(qn("a:spcBef")) if pPr is not None else None
+        if sb is not None:
+            sb.find(qn("a:spcPts")).set("val", "0")
+        p.insert(1 if pPr is not None else 0, r)
+        anchor.addnext(p)
+        anchor = p
+
+
+# ----------------------------------------------------------------------------- content slide
+def fill_content_slide(prs, slide, md, args, mddir, warn, num):
+    """Slide mode: fill a clone of the template's content slide."""
+    SW, SH = prs.slide_width, prs.slide_height
+    L, R = Inches(LEFT), Inches(RIGHT)
+    bottom = SH * BOTTOM_FRAC
+    title_shape = next((s for s in slide.shapes if s.has_text_frame), None)
+    title_text = plain(md["title"] or "")
+    if title_shape is not None:
+        title_shape.left, title_shape.top, title_shape.width = L, Inches(TITLE_TOP), SW - L - R
+        tx = title_shape.text_frame._txBody
+        ps = tx.findall(qn("a:p"))
+        for p in ps[1:]:
+            tx.remove(p)
+        p = ps[0]
+        runs = p.findall(qn("a:r"))
+        for r in runs[1:]:
+            p.remove(r)
+        if runs:
+            runs[0].find(qn("a:t")).text = title_text
+        ln = p.find(qn("a:pPr"))
+        if ln is not None and ln.find(qn("a:lnSpc")) is not None:
+            ln.find(qn("a:lnSpc")).find(qn("a:spcPct")).set("val", "100000")
+        title_shape.name = "Title"
+        if not title_text:
+            title_shape._element.getparent().remove(title_shape._element)
+    # a title too long for one line pushes the body down
+    title_lines = max(1, math.ceil(len(title_text) / ((SW - L - R) / 914400 * 72 / (30 * 0.41))))
+    body_top = Inches(BODY_TOP + 0.5 * (title_lines - 1)) if title_text else Inches(TITLE_TOP)
+    frame = dict(x=L, y=body_top, w=SW - L - R, bottom=bottom,
+                 img_left=Inches(0.5), img_right=SW - Inches(0.5),
+                 footer_w=SW - L - R - Inches(1.5), footer_size=12, body_shape=None)
+    place_content(prs, slide, md, frame, title_text, args, mddir, warn, num)
+
+
+def place_content(prs, slide, md, frame, title_text, args, mddir, warn, num):
+    """Body text, footer line, pictures and tables inside the frame
+    (x, y, w = text area; bottom = lowest point; img_left/img_right = how far
+    side pictures may extend; body_shape = placeholder to fill, or None)."""
+    SW = prs.slide_width
+    L, body_top, bottom = frame["x"], frame["y"], frame["bottom"]
+    if md["footer"]:
+        fy = bottom - Inches(FOOTER_H) * frame.get("scale", 1)
+        tb, tf = textbox(slide, L, fy, frame["footer_w"], Inches(FOOTER_H) * frame.get("scale", 1),
+                         "Reference")
+        for k, q in enumerate(md["footer"]):
+            par = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
+            set_runs(par, parse_inline(q), frame["footer_size"], args.body_font, text_color(MUTED))
+        body_bottom = fy - Inches(GAP)
+    else:
+        body_bottom = bottom
+
+    blocks = md["blocks"]
+    split = [im for im in md["images"] if im["side"]]
+    inline = [im for im in md["images"] if not im["side"]]
+
+    def img_path(im):
+        p = im["src"] if os.path.isabs(im["src"]) else os.path.join(mddir, im["src"])
+        if not os.path.exists(p):
+            warn(f"slide {num}: image not found: {im['src']}")
+            return None
+        return p
+
+    # text region
+    tx0, tw = L, frame["w"]
+    if split:
+        im = split[0]
+        cut = SW * (1 - im["frac"]) if im["side"] == "right" else SW * im["frac"]
+        if im["side"] == "right":
+            ix, iw = cut + Inches(GAP), frame["img_right"] - cut - Inches(GAP)
+            tw = cut - L - Inches(GAP)
+        else:
+            ix, iw = frame["img_left"], cut - frame["img_left"] - Inches(GAP)
+            tx0, tw = cut + Inches(GAP), L + frame["w"] - cut - Inches(GAP)
+        top = body_top if im["side"] == "right" else body_top - Inches(0.15)
+        each = (body_bottom - top) / len(split)
+        for k, im2 in enumerate(split):
+            p = img_path(im2)
+            if p:
+                add_picture_fit(slide, p, ix, top + k * each, iw, each - (Inches(0.1) if k < len(split) - 1 else 0),
+                                " ".join(im2["caption"]) or title_text)
+    avail_h = (body_bottom - body_top) / 914400
+    tw_in = tw / 914400
+
+    body_shape = frame["body_shape"]
+    if blocks:
+        if inline:
+            # give text what it needs (at a modest size), the rest to the image(s)
+            size, _ = choose_size(blocks, tw_in, avail_h * 0.45, args.max_size, max(args.min_size, 14))
+            need = Inches(min(estimate_height(blocks, size, tw_in) + 0.05, avail_h * 0.6))
+        else:
+            size, ok = choose_size(blocks, tw_in, avail_h, args.max_size, args.min_size)
+            if not ok:
+                warn(f"slide {num} ('{title_text}'): text may overflow even at {size}pt; consider splitting it")
+            need = body_bottom - body_top
+        only_paras = all(b["kind"] == "para" for b in blocks)
+        tb, tables = fill_body(slide, [b for b in blocks], tx0, body_top, tw, need, size,
+                               args.body_font, anchor_mid=bool(split) and only_paras, shape=body_shape)
+        body_shape = None
+        if only_paras and split and not LAYOUT_MODE:
+            for par in tb.text_frame.paragraphs:
+                for r in par.runs:
+                    r.font.color.rgb = MUTED if not r.font.bold else ACCENT
+        y = body_top + int(Inches(estimate_height([b for b in blocks if b["kind"] != "table"], size, tw_in)))
+        for t in tables:
+            gf = add_table(slide, t["rows"], tx0, y + Inches(0.1), tw, max(size - SUB_STEP, 12), args.body_font)
+            y += gf.height + Inches(0.2)
+        img_top = body_top + need + Inches(GAP)
+    else:
+        img_top = body_top
+    if body_shape is not None:                     # unused body placeholder
+        body_shape._element.getparent().remove(body_shape._element)
+    if inline:
+        each = (body_bottom - img_top) / len(inline)
+        for k, im in enumerate(inline):
+            p = img_path(im)
+            if p:
+                add_picture_fit(slide, p, tx0, img_top + k * each, tw, each - Inches(0.1),
+                                " ".join(im["caption"]) or title_text)
+    wrap_math_shapes(slide, args.body_font or "Arial")
+    if args.notes:
+        set_notes(slide, md["notes"])
+
+
+# ----------------------------------------------------------------------------- layout mode
+# Templates whose example slides do not carry "[insert title]" (typically .potx
+# templates, e.g. the Vanderbilt vu_template1.potx) are used through their
+# slide LAYOUTS: each slide is made from a layout and its title/text
+# placeholders are filled, so fonts, colours, bullets, backgrounds, photos and
+# logos all come from the template.  Which layouts are used:
+#   --title-layout / --content-layout NAME-or-NUMBER  (see --list-layouts)
+# (exact name, else a case-insensitive part of the name, else a regular
+# expression), and by default the first of these that exists:
+TITLE_LAYOUT_DEFAULTS = ["Title Slide Option A (Photo)",           # VU: full campus view
+                         r"^title slide", r"title"]
+CONTENT_LAYOUT_DEFAULTS = ["Bullet Slide Text Only (Black)",        # VU: black content
+                           r"^title and content$", r"bullet|content"]
+TEMPLATE_CT = b"presentationml.template.main+xml"
+PRESENTATION_CT = b"presentationml.presentation.main+xml"
+PH_TITLE, PH_BODY, PH_CTR_TITLE, PH_SUBTITLE, PH_PIC = 1, 2, 3, 4, 18
+
+
+def open_template(path):
+    """Open a .pptx, or a .potx (python-pptx refuses the template content type,
+    so it is changed to that of a presentation, in memory)."""
+    import io
+    import zipfile
+    with zipfile.ZipFile(path) as z:
+        ct = z.read("[Content_Types].xml")
+        if TEMPLATE_CT not in ct:
+            return Presentation(path)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as o:
+            for n in z.namelist():
+                d = z.read(n)
+                o.writestr(n, d.replace(TEMPLATE_CT, PRESENTATION_CT) if n == "[Content_Types].xml" else d)
+    buf.seek(0)
+    return Presentation(buf)
+
+
+def has_insert_markers(prs):
+    return any("[insert title]" in (sh.text_frame.text or "").lower()
+               for sl in prs.slides for sh in sl.shapes if sh.has_text_frame)
+
+
+def _ph_type(ph):
+    try:
+        return int(ph.placeholder_format.type)
+    except (ValueError, TypeError):
+        return None
+
+
+def layout_summary(layout):
+    kinds = []
+    for ph in layout.placeholders:
+        t = _ph_type(ph)
+        kinds.append({PH_TITLE: "title", PH_CTR_TITLE: "title", PH_BODY: "text",
+                      PH_SUBTITLE: "subtitle", PH_PIC: "picture"}.get(t, "other"))
+    return ", ".join(kinds)
+
+
+def list_layouts(prs):
+    for i, l in enumerate(prs.slide_layouts, 1):
+        print(f"{i:3d}  {l.name}   [{layout_summary(l)}]")
+
+
+def find_layout(prs, spec, defaults, what):
+    layouts = list(prs.slide_layouts)
+    if spec:
+        if spec.isdigit():
+            if 1 <= int(spec) <= len(layouts):
+                return layouts[int(spec) - 1]
+            sys.exit(f"marp2ppt: --{what}-layout {spec}: template has {len(layouts)} layouts "
+                     "(see --list-layouts)")
+        candidates = [spec]
+    else:
+        candidates = defaults
+    for c in candidates:
+        for l in layouts:
+            if l.name.strip().lower() == c.strip().lower():
+                return l
+        for l in layouts:
+            if c.strip().lower() in l.name.lower():
+                return l
+        for l in layouts:
+            try:
+                if re.search(c, l.name, re.I):
+                    return l
+            except re.error:
+                pass
+    if spec:
+        sys.exit(f"marp2ppt: no layout named or matching '{spec}' (see --list-layouts)")
+    for l in layouts:                     # any layout with a title and a text placeholder
+        t = [_ph_type(ph) for ph in l.placeholders]
+        if (PH_TITLE in t or PH_CTR_TITLE in t) and (what == "title" or PH_BODY in t):
+            return l
+    return layouts[0]
+
+
+def template_text_style(prs):
+    """Body text sizes and paragraph spacing (pt) of levels 1 and 2 of the master."""
+    m = etree.tostring(prs.slide_masters[0]._element).decode()
+    bs = re.search(r"<p:bodyStyle>.*?</p:bodyStyle>", m, re.S)
+    out = dict(size1=None, size2=None, space1=None, space2=None)
+    if bs:
+        for lvl in (1, 2):
+            pp = re.search(rf"<a:lvl{lvl}pPr.*?</a:lvl{lvl}pPr>", bs.group(0), re.S)
+            if not pp:
+                continue
+            sz = re.search(r'<a:defRPr[^>]*sz="(\d+)"', pp.group(0))
+            bef = re.search(r'<a:spcBef><a:spcPts val="(\d+)"', pp.group(0))
+            aft = re.search(r'<a:spcAft><a:spcPts val="(\d+)"', pp.group(0))
+            out[f"size{lvl}"] = int(sz.group(1)) // 100 if sz else None
+            out[f"space{lvl}"] = sum(int(x.group(1)) // 100 for x in (bef, aft) if x)
+    return out
+
+
+def find_logo(prs, slides, layout):
+    """Picture used in a picture placeholder of the template's example slides,
+    preferring a slide made from `layout` itself, then one whose layout name
+    matches (Black/White/Photo, ...).  Returns (image bytes, box) where box is
+    the picture's (x, y, w, h) on an example slide made from `layout` itself --
+    so a logo resized or moved there is placed the same way -- else None."""
+    want = set(re.findall(r"\w+", layout.name.lower()))
+    white = "white" in want
+    best, best_score, box = None, -1, None
+    for sl in slides:
+        for pic in sl._element.iter(qn("p:pic")):
+            ph = pic.find(".//" + qn("p:ph"))
+            blip = pic.find(".//" + qn("a:blip"))
+            if ph is None or blip is None or blip.get(qn("r:embed")) is None:
+                continue
+            have = set(re.findall(r"\w+", sl.slide_layout.name.lower()))
+            same = sl.slide_layout.part is layout.part
+            score = 100 * same + 10 * (("white" in have) == white) + len(want & have)
+            if score > best_score:
+                best = sl.part.related_part(blip.get(qn("r:embed"))).blob
+                best_score = score
+                off = pic.find(qn("p:spPr") + "/" + qn("a:xfrm") + "/" + qn("a:off"))
+                ext = pic.find(qn("p:spPr") + "/" + qn("a:xfrm") + "/" + qn("a:ext"))
+                box = (tuple(int(e.get(k)) for e, k in ((off, "x"), (off, "y"), (ext, "cx"), (ext, "cy")))
+                       if same and off is not None and ext is not None else None)
+    return best, box
+
+
+def _pin(shape):
+    """Give a placeholder its own copy of the position it inherits from the layout
+    (python-pptx writes 0 for the others when only one coordinate is set)."""
+    x, y, w, h = shape.left, shape.top, shape.width, shape.height
+    shape.left, shape.top, shape.width, shape.height = x, y, w, h
+
+
+def _ph_size(slide, ph, default):
+    """Font size (pt) a placeholder inherits from its layout, else `default`."""
+    idx = ph.placeholder_format.idx
+    for lp in slide.slide_layout.placeholders:
+        if lp.placeholder_format.idx == idx:
+            m = re.search(r'<a:lvl1pPr.*?<a:defRPr[^>]*\bsz="(\d+)"',
+                          etree.tostring(lp._element).decode(), re.S)
+            if m:
+                return int(m.group(1)) / 100
+    return default
+
+
+def _remove(shape):
+    shape._element.getparent().remove(shape._element)
+
+
+def fill_title_layout(prs, slide, md0, session, logo, scale, warn):
+    title = plain(md0["title"] or "")
+    extra = []
+    for b in md0["blocks"]:
+        extra += [l for l in plain(b["text"]).split("\n") if l.strip()] if "text" in b else []
+    name = extra.pop(0) if extra else ""
+    phs = list(slide.placeholders)
+    tph = next((p for p in phs if _ph_type(p) in (PH_TITLE, PH_CTR_TITLE)), None)
+    bph = next((p for p in phs if _ph_type(p) in (PH_SUBTITLE, PH_BODY)), None)
+    if tph is not None:
+        tph.text_frame.text = title
+    else:
+        warn("title layout has no title placeholder; title not placed")
+    lines = ([session] if session else []) + ([name] if name else [])
+    nlines, tsz = 1, 40
+    if tph is not None:
+        # a bottom-anchored title grows upwards; leave room for its extra lines
+        _pin(tph)
+        tsz = _ph_size(slide, tph, 40)
+        nlines = max(1, math.ceil(len(title) * 0.55 * tsz / (tph.width / 12700)))
+    if bph is not None and (lines or extra):
+        _pin(bph)
+        bsz = _ph_size(slide, bph, 30)
+        small = round(14 * scale)
+        tf = bph.text_frame
+        tf.word_wrap = True
+        first = True
+        for line in lines:
+            par = tf.paragraphs[0] if first else tf.add_paragraph()
+            first = False
+            par.text = line
+        for line in extra:
+            par = tf.paragraphs[0] if first else tf.add_paragraph()
+            first = False
+            par.space_before = Pt(0)
+            r = par.add_run()
+            r.text = line
+            r.font.size = Pt(small)
+        # paragraph spacing of the master (about 16pt) applies to the larger lines
+        need = Pt(len(lines) * (bsz * 1.2 + 16) + len(extra) * small * 1.25 + 8)
+        bph.height = Emu(int(max(need, bph.height)))
+        over = bph.top + bph.height - (prs.slide_height - Inches(0.25 * scale))
+        if over > 0:
+            for p in (tph, bph):
+                if p is not None:
+                    p.top = Emu(int(p.top - over))
+    elif bph is not None:
+        _remove(bph)
+    # the logo goes into the picture placeholder meant for it (prompt text
+    # mentioning "logo", else the smallest); other picture placeholders are removed
+    pics = [p for p in phs if _ph_type(p) == PH_PIC]
+
+    def logo_score(p):
+        lp = next((q for q in slide.slide_layout.placeholders
+                   if q.placeholder_format.idx == p.placeholder_format.idx), None)
+        txt = "".join(lp._element.itertext()).lower() if lp is not None else ""
+        return (0 if "logo" in txt else 1, p.width * p.height)
+    pics.sort(key=logo_score)
+    if pics and logo and logo[0]:
+        import io
+        logo, box = logo
+        p = pics[0]
+        # the layout's logo box, or the logo as sized on the template's own
+        # example slide of this layout
+        x, y, w, h = box if box else (p.left, p.top, p.width, p.height)
+        iw, ih = Image.open(io.BytesIO(logo)).size
+        k = min(w / iw, h / ih)
+        lw, lh = iw * k, ih * k
+        ly = y + (h - lh) / 2
+        if tph is not None and y < tph.top + tph.height / 2:
+            # keep clear of the title's first line (titles are bottom-anchored)
+            text_top = tph.top + tph.height - Pt(nlines * tsz * 1.2)
+            ly = max(Inches(0.2 * scale), min(ly, text_top - Inches(0.25 * scale) - lh))
+        pic = slide.shapes.add_picture(io.BytesIO(logo), x, Emu(int(ly)), Emu(int(lw)), Emu(int(lh)))
+        pic.name = "Logo"
+        pic._element.nvPicPr.cNvPr.set("descr", "Logo")
+    for p in pics:
+        _remove(p)
+
+
+def fill_content_layout(prs, slide, md, args, mddir, warn, num, scale):
+    title_text = plain(md["title"] or "")
+    phs = list(slide.placeholders)
+    tph = next((p for p in phs if _ph_type(p) in (PH_TITLE, PH_CTR_TITLE)), None)
+    bodies = [p for p in phs if _ph_type(p) in (PH_BODY, PH_SUBTITLE)]
+    for p in phs:
+        if _ph_type(p) not in (PH_TITLE, PH_CTR_TITLE, PH_BODY, PH_SUBTITLE):
+            _remove(p)                              # pictures, charts, ... not used
+    if tph is not None:
+        if title_text:
+            tph.text_frame.text = title_text
+        else:
+            _remove(tph)
+    if not bodies:
+        warn(f"slide {num}: content layout has no text placeholder; text placed in a text box")
+        frame_x, frame_y = Inches(LEFT * scale), (tph.top + tph.height if tph is not None else Inches(1))
+        frame_w = prs.slide_width - 2 * frame_x
+        frame_bottom = prs.slide_height - Inches(0.6 * scale)
+        main = None
+    else:
+        main = max(bodies, key=lambda p: p.width * p.height)
+        # other text placeholders (e.g. a subtitle line under the title) are not
+        # used; the body text moves up into their space
+        frame_y = main.top
+        for p in bodies:
+            if p is not main:
+                if tph is None or p.top >= tph.top:
+                    frame_y = min(frame_y, p.top + Inches(0.1 * scale))
+                _remove(p)
+        frame_x, frame_w, frame_bottom = main.left, main.width, main.top + main.height
+    frame = dict(x=frame_x, y=frame_y, w=frame_w, bottom=frame_bottom,
+                 img_left=frame_x, img_right=frame_x + frame_w,
+                 footer_w=frame_w - Inches(1.5 * scale), footer_size=round(12 * scale),
+                 scale=scale, body_shape=main)
+    place_content(prs, slide, md, frame, title_text, args, mddir, warn, num)
+
+
+# ----------------------------------------------------------------------------- no template
+# Without --template a plain white 16:9 deck is generated in memory with the
+# same two kinds of slides a template provides: a title slide carrying the
+# "[insert ...]" placeholder strings, and a content slide whose first text box
+# is the slide title.  The rest of the program then treats it like a template.
+PLAIN_ACCENT = RGBColor(0x1F, 0x4E, 0x9A)     # navy: titles, bullets, bold, links
+PLAIN_BOTTOM_FRAC = 0.94                      # no logo to keep clear of
+
+
+def plain_template(session):
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(10), Inches(5.625)
+    blank = prs.slide_layouts[6]
+
+    def para(tf, first, text, size, bold=False, color=TEXT, space=0):
+        p = tf.paragraphs[0] if first else tf.add_paragraph()
+        p.space_before = Pt(space)
+        r = p.add_run()
+        r.text = text
+        r.font.size, r.font.bold, r.font.color.rgb = Pt(size), bold, color
+        return p
+
+    ts = prs.slides.add_slide(blank)
+    tb, tf = textbox(ts, Inches(LEFT), Inches(1.4), Inches(10 - LEFT - RIGHT), Inches(3.6), "Title")
+    para(tf, True, "[insert title]", 36, bold=True, color=PLAIN_ACCENT)
+    if session:
+        para(tf, False, "[insert session]", 20, color=MUTED, space=12)
+    para(tf, False, "[insert full name]", 22, space=24)
+
+    cs = prs.slides.add_slide(blank)
+    tb, tf = textbox(cs, Inches(LEFT), Inches(TITLE_TOP), Inches(10 - LEFT - RIGHT), Inches(0.7), "Title")
+    para(tf, True, "Title", 30, bold=True, color=PLAIN_ACCENT)
+    return prs
+
+
+# ----------------------------------------------------------------------------- main
+
+
+def main():
+    ap = argparse.ArgumentParser(
+        prog="marp2ppt",
+        description="Convert a Marp Markdown slide deck to PowerPoint, optionally using a template deck.",
+        epilog="Run  marp2ppt --doc  for full documentation: Markdown supported, "
+               "template requirements, installation.")
+    ap.add_argument("markdown", nargs="?", help="Marp .md file")
+    ap.add_argument("--doc", action="store_true", help="print full documentation and exit")
+    ap.add_argument("-t", "--template", help="template .pptx/.ppt/.potx; without it a plain white 16:9 deck is made")
+    ap.add_argument("-o", "--output", help="output .pptx (default: <markdown>.pptx)")
+    ap.add_argument("--session", help="text replacing '[insert session]' on the title slide")
+    ap.add_argument("--title-slide", type=int, default=1, help="template slide number of the title slide (default 1)")
+    ap.add_argument("--content-slide", type=int, help="template slide number of the content slide (default: last)")
+    ap.add_argument("--no-title-slide", action="store_true", help="treat the first Markdown slide as a content slide")
+    ap.add_argument("--drop-extra", action="store_true", help="drop other template slides (e.g. Disclosures)")
+    ap.add_argument("--notes", action="store_true", help="put HTML comments into speaker notes")
+    ap.add_argument("--title-layout", help="layout template: layout (name, part of a name, or number) "
+                                           "for the title slide (see --list-layouts)")
+    ap.add_argument("--content-layout", help="layout template: layout for the other slides")
+    ap.add_argument("--list-layouts", action="store_true", help="list the template's layouts and exit")
+    ap.add_argument("--logo", help="layout template: picture for the title slide's logo placeholder, "
+                                   "or 'none' (default: the logo of the template's example slides)")
+    ap.add_argument("--max-size", type=int, help="largest body font size, pt (default 22; layout "
+                                                 "template: its first-level text size)")
+    ap.add_argument("--min-size", type=int, help="smallest body font size, pt (default 12, scaled "
+                                                 "to the slide width)")
+    ap.add_argument("--body-font", help="body text font (default Calibri; layout template: its own font)")
+    ap.add_argument("--math", choices=("omml", "text"), default="omml",
+                    help="omml: $LaTeX$ becomes native PowerPoint equations (needs pandoc, default); "
+                         "text: Unicode text approximation")
+    ap.add_argument("--frac", choices=("auto", "stacked", "skewed", "linear"), default="auto",
+                    help="inline fractions: auto (default) = skewed like ½ when numerator and "
+                         "denominator are a single number/letter, else stacked; stacked; skewed; linear")
+    ap.add_argument("--pandoc", default=shutil.which("pandoc") or "/opt/homebrew/bin/pandoc",
+                    help="pandoc executable (default: pandoc on the PATH)")
+    ap.add_argument("-f", "--force", action="store_true", help="overwrite an existing output file")
+    args = ap.parse_args()
+    if args.doc:
+        print(__doc__.strip())
+        return
+    if args.list_layouts:
+        if not args.template:
+            ap.error("--list-layouts needs --template")
+        list_layouts(open_template(args.template))
+        return
+    if not args.markdown:
+        ap.error("the Markdown file is required (or use --doc / -h)")
+
+    mdpath = os.path.abspath(args.markdown)
+    mddir = os.path.dirname(mdpath)
+    template = args.template
+    if template and not os.path.exists(template):
+        sys.exit(f"marp2ppt: template {template} not found")
+    out = args.output or os.path.splitext(mdpath)[0] + ".pptx"
+    if os.path.exists(out) and not args.force:
+        sys.exit(f"marp2ppt: {out} exists (use -f to overwrite)")
+
+    warnings = []
+    warn = lambda m: warnings.append(m)
+
+    with open(mdpath, encoding="utf-8") as fh:
+        md_text = fh.read()
+    md_slides = [parse_slide(s) for s in split_marp(md_text)]
+    if not md_slides:
+        sys.exit("marp2ppt: no slides found")
+
+    # native equations: convert every equation of the deck in one pandoc run
+    global MATH, FRAC_MODE
+    FRAC_MODE = args.frac
+    use_omml = args.math == "omml"
+    if use_omml and not (args.pandoc and os.path.exists(args.pandoc)):
+        warn("pandoc not found, so equations are shown as text.  Install it with "
+             "'brew install pandoc' (or see https://pandoc.org/installing.html), "
+             "or give its location with --pandoc")
+        use_omml = False
+    MATH = MathConverter(use_omml, args.pandoc, warn)
+    MATH.macros = MACRO_DEF.findall(md_text)     # also those inside HTML comments
+    eqs = []
+    for md in md_slides[1:] if not args.no_title_slide else md_slides:
+        texts = list(md["footer"])
+        for b in md["blocks"]:
+            if b["kind"] == "math":
+                eqs.append((b["text"], True))
+            elif b["kind"] == "table":
+                texts += [c for row in b["rows"] for c in row]
+            elif b["kind"] != "code":
+                texts.append(b["text"])
+        eqs += [(a["math"], False) for t in texts for _, a in parse_inline(t) if a.get("math")]
+    MATH.convert(eqs)
+
+    layout_mode = False
+    if template:
+        prs = open_template(template)
+        layout_mode = not has_insert_markers(prs)
+    else:
+        global ACCENT, BOTTOM_FRAC
+        ACCENT, BOTTOM_FRAC = PLAIN_ACCENT, PLAIN_BOTTOM_FRAC
+        if args.content_slide or args.title_slide != 1 or args.drop_extra:
+            warn("--title-slide, --content-slide and --drop-extra apply only with --template")
+        args.content_slide, args.title_slide = None, 1
+        prs = plain_template(args.session)
+    if not layout_mode:
+        for opt in ("title_layout", "content_layout", "logo"):
+            if getattr(args, opt):
+                warn(f"--{opt.replace('_', '-')} applies only to layout templates (ignored)")
+        args.max_size = args.max_size or 22
+        args.min_size = args.min_size or 12
+        args.body_font = args.body_font or "Calibri"
+    else:
+        build_from_layouts(prs, md_slides, args, mddir, warn)
+        prs.save(out)
+        for w in warnings:
+            print("warning:", w, file=sys.stderr)
+        print(f"wrote {out} ({len(prs.slides)} slides, from layouts "
+              f"'{args.title_layout}' / '{args.content_layout}')")
+        return
+    tslides = list(prs.slides)
+    n = len(tslides)
+    ci = (args.content_slide or n) - 1
+    ti = args.title_slide - 1
+    if not (0 <= ci < n) or not (0 <= ti < n):
+        sys.exit(f"marp2ppt: template has {n} slides; check --title-slide/--content-slide")
+    content_tpl = tslides[ci]
+
+    use_title = not args.no_title_slide and ti != ci
+    if use_title:
+        fill_title_slide(tslides[ti], md_slides[0], args.session, warn)
+        if args.notes:
+            set_notes(tslides[ti], md_slides[0]["notes"])
+        rest = md_slides[1:]
+    else:
+        rest = md_slides
+    for k, md in enumerate(rest):
+        s = clone_slide(prs, content_tpl)
+        fill_content_slide(prs, s, md, args, mddir, warn, k + (2 if use_title else 1))
+
+    delete_slide(prs, content_tpl)
+    for k, s in enumerate(tslides):
+        if k == ci or (k == ti and use_title):
+            continue
+        if args.drop_extra or (k == ti and not use_title):
+            delete_slide(prs, s)
+
+    prs.save(out)
+    for w in warnings:
+        print("warning:", w, file=sys.stderr)
+    print(f"wrote {out} ({len(prs.slides)} slides)")
+
+
+def build_from_layouts(prs, md_slides, args, mddir, warn):
+    """Layout mode: every slide from a template layout; example slides dropped."""
+    global LAYOUT_MODE, ACCENT, SUB_STEP, PARA_BEFORE
+    LAYOUT_MODE, ACCENT = True, None
+    for opt in ("title_slide", "content_slide", "drop_extra"):
+        if getattr(args, opt) not in (None, False, 1):
+            warn(f"--{opt.replace('_', '-')} applies only to templates with example slides (ignored)")
+    scale = prs.slide_width / Inches(10)
+    st = template_text_style(prs)
+    args.max_size = args.max_size or st["size1"] or round(22 * scale)
+    args.min_size = args.min_size or round(12 * scale)
+    if st["size1"] and st["size2"] and st["size1"] > st["size2"]:
+        SUB_STEP = st["size1"] - st["size2"]
+    else:
+        SUB_STEP = round(2 * scale)
+    PARA_BEFORE = (st["space1"] if st["space1"] is not None else 7,
+                   st["space2"] if st["space2"] is not None else 3)
+    tl = find_layout(prs, args.title_layout, TITLE_LAYOUT_DEFAULTS, "title")
+    cl = find_layout(prs, args.content_layout, CONTENT_LAYOUT_DEFAULTS, "content")
+    args.title_layout, args.content_layout = tl.name, cl.name
+    examples = list(prs.slides)
+    use_title = not args.no_title_slide
+    if use_title:
+        if args.logo and args.logo.lower() == "none":
+            logo = None
+        elif args.logo:
+            with open(args.logo, "rb") as fh:
+                logo = (fh.read(), None)
+        else:
+            logo = find_logo(prs, examples, tl)
+        s = prs.slides.add_slide(tl)
+        fill_title_layout(prs, s, md_slides[0], args.session, logo, scale, warn)
+        if args.notes:
+            set_notes(s, md_slides[0]["notes"])
+        rest = md_slides[1:]
+    else:
+        rest = md_slides
+    for k, md in enumerate(rest):
+        s = prs.slides.add_slide(cl)
+        fill_content_layout(prs, s, md, args, mddir, warn, k + (2 if use_title else 1), scale)
+    for ex in examples:
+        delete_slide(prs, ex)
+
+
+if __name__ == "__main__":
+    main()
